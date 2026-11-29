@@ -1,0 +1,16 @@
+\begin{tabular}{lcccccc}
+\toprule
+ & \multicolumn{2}{c}{100 labels (2\%)} & \multicolumn{2}{c}{500 labels (10\%)} & \multicolumn{2}{c}{5000 labels (100\%)} \\
+\cmidrule(lr){2-3}\cmidrule(lr){4-5}\cmidrule(lr){6-7}
+Method & Acc & F1 & Acc & F1 & Acc & F1 \\
+\midrule
+Random init + linear probe & 26.7{\scriptsize$\pm$0.9} & 25.7{\scriptsize$\pm$0.8} & 32.0{\scriptsize$\pm$1.3} & 31.5{\scriptsize$\pm$1.0} & 41.4{\scriptsize$\pm$0.0} & 41.0{\scriptsize$\pm$0.0} \\
+From scratch (baseline) & 28.8 & 28.5 & 46.0 & 45.8 & 73.5 & 73.5 \\
+\midrule
+SimCLR + linear probe & 68.1{\scriptsize$\pm$1.1} & 67.8{\scriptsize$\pm$1.1} & 74.2{\scriptsize$\pm$0.2} & 74.1{\scriptsize$\pm$0.2} & 81.2{\scriptsize$\pm$0.0} & 81.2{\scriptsize$\pm$0.0} \\
+SimCLR + fine-tune & 67.5 & 67.4 & 75.4 & 75.5 & 84.8 & 84.8 \\
+\midrule
+ImageNet + linear probe & \textbf{77.7{\scriptsize$\pm$1.2}} & \textbf{77.5{\scriptsize$\pm$1.3}} & \textbf{85.2{\scriptsize$\pm$0.3}} & \textbf{85.2{\scriptsize$\pm$0.4}} & \textbf{88.7{\scriptsize$\pm$0.0}} & \textbf{88.7{\scriptsize$\pm$0.0}} \\
+ImageNet + fine-tune & 70.7 & 70.3 & 77.9 & 77.9 & 82.9 & 82.9 \\
+\bottomrule
+\end{tabular}

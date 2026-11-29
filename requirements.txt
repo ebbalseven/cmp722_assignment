@@ -1,0 +1,6 @@
+# Install PyTorch first with the command for your CUDA version from https://pytorch.org/get-started/locally/
+torch>=2.3
+torchvision>=0.18
+numpy>=1.24
+scikit-learn>=1.3
+matplotlib>=3.7

@@ -1,0 +1,360 @@
+\documentclass[10pt,twocolumn]{article}
+\usepackage[a4paper,margin=0.68in,columnsep=0.25in]{geometry}
+\usepackage[T1]{fontenc}
+\usepackage{lmodern}
+\usepackage{microtype}
+\usepackage{amsmath,amssymb}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage[font=small,labelfont=bf,skip=4pt]{caption}
+\usepackage{enumitem}
+\usepackage[hidelinks]{hyperref}
+\usepackage{balance}
+\hypersetup{pdfauthor={Ege Berke Balseven},pdftitle={Learning Visual Representations with Few Labels: Self-Supervised Pretraining vs. Transfer Learning on STL-10}}
+\setlist{nosep,leftmargin=*}
+\setlength{\textfloatsep}{8pt plus 2pt minus 2pt}
+\setlength{\floatsep}{6pt plus 2pt minus 2pt}
+\setlength{\dbltextfloatsep}{8pt plus 2pt minus 2pt}
+\setcounter{dbltopnumber}{3}
+\renewcommand{\dbltopfraction}{0.85}
+\renewcommand{\topfraction}{0.85}
+\graphicspath{{figures/}}
+
+\title{\vspace{-1.6em}\Large\bfseries Learning Visual Representations with Few Labels:\\
+Self-Supervised Pretraining vs.\ Transfer Learning on STL-10}
+\author{Ege Berke Balseven -- N26220131\\{\small CMP722 Advanced Computer Vision}}
+\date{\vspace{-1.2em}}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+\noindent This report compares self-supervised SimCLR pretraining, ImageNet transfer learning, and training
+from scratch on STL-10 with a ResNet-18 backbone. SimCLR is pretrained on 105k unlabeled STL-10 images, and
+all representations are evaluated via frozen linear probing and end-to-end fine-tuning across 100, 500, and
+5{,}000 labeled training images. Fine-tuning from SimCLR beats training from scratch by 38.8 percentage points
+at 100 labels and by 11.3 points on the full training set. Even without updating the encoder, a linear probe on
+SimCLR features trained with 500 labels slightly outperforms the scratch model trained on all 5{,}000 labels
+(74.2\% vs.\ 73.5\%). Frozen ImageNet features reach the highest overall test accuracy (88.7\%), while full
+fine-tuning of the ImageNet weights degrades performance under the chosen learning-rate schedule.
+\end{abstract}
+
+\section{Introduction and Motivation}
+Supervised convolutional networks work well when large labeled datasets exist, yet in many domains (such as
+medical imaging or remote sensing) collecting raw images is cheap while labeling them is slow and costly. When
+a deep network is trained from random initialization on only a few hundred or a few thousand labeled samples,
+it has to learn low-level edges, object parts, and decision boundaries all at once, which leads to heavy
+overfitting.
+
+A standard solution is to separate representation learning from the downstream classifier. In
+\textbf{transfer learning}, the encoder is first trained on a large supervised dataset like
+ImageNet~\cite{deng2009imagenet} and then adapted to the target task~\cite{kornblith2019better}.
+\textbf{Self-supervised learning (SSL)} avoids manual labels during pretraining by constructing a pretext task
+directly from the images. Contrastive frameworks such as SimCLR~\cite{chen2020simclr} train the encoder so
+that two heavily augmented views of the same image map close together in embedding space while staying apart
+from all other images in the minibatch. To solve this task, the backbone has to become invariant to cropping,
+color distortion, and blur and capture semantic content instead.
+
+In this assignment, I compare how much SimCLR pretraining and ImageNet transfer help over training from
+scratch on STL-10 as the number of available labels varies. Concretely, the experiments cover:
+\begin{itemize}
+  \item a ResNet-18 comparison on the same $96{\times}96$ inputs and class-balanced subsets, matching the
+        end-to-end training schedule across methods (with a lower backbone learning rate for pretrained models);
+  \item a SimCLR implementation (NT-Xent loss, LARS optimizer, and weighted $k$-NN monitoring) pretrained on
+        105k unlabeled STL-10 images;
+  \item linear probing and full fine-tuning across three label budgets, analyzed through accuracy, macro-F1,
+        per-class errors, confusion matrices, and t-SNE feature visualizations.
+\end{itemize}
+
+\section{Dataset}
+\textbf{STL-10}~\cite{coates2011stl10} is built specifically for unsupervised and semi-supervised feature
+learning. It consists of $96{\times}96$ RGB images across 10 classes (airplane, bird, car, cat, deer, dog,
+horse, monkey, ship, truck), divided into:
+\begin{itemize}
+  \item \textbf{train}: 5{,}000 labeled images (500 per class);
+  \item \textbf{test}: 8{,}000 labeled images (800 per class);
+  \item \textbf{unlabeled}: 100{,}000 images drawn from a broader distribution that includes additional animal
+        and vehicle categories outside the 10 target classes.
+\end{itemize}
+Because STL-10 images were originally sourced from ImageNet, the ImageNet transfer results need to be read with
+that domain relationship in mind (Section~\ref{sec:discussion}).
+
+\textbf{Label budgets.} To test label efficiency, I sample class-balanced subsets containing 2\%, 10\%, and
+100\% of the labeled training split (10, 50, and 500 images per class). Subsets are deterministic given the
+fraction and random seed, so every method sees the exact same labeled images for a given seed. SimCLR
+pretraining uses the 100k unlabeled split combined with the 5k training images without their labels (105k images
+in total). The test split is never used for training. All images stay at $96{\times}96$ resolution and are
+normalized with ImageNet mean and standard deviation across every run. Figure~\ref{fig:aug} illustrates sample
+SimCLR view pairs.
+
+\begin{figure}[t]
+  \centering\includegraphics[width=\linewidth]{augmentations}
+  \caption{STL-10 training images (top row) and two random SimCLR augmentations per image (bottom rows).
+  Contrastive pretraining pulls the two views of each image together while pushing all other images apart.}
+  \label{fig:aug}
+\end{figure}
+
+\section{Models and Training Details}
+\subsection{Architecture}
+Every experiment uses the torchvision \textbf{ResNet-18}~\cite{he2016resnet} encoder (11.2M parameters) with
+its standard ImageNet stem. Given a $96{\times}96$ image, the final residual stage produces a
+$3{\times}3{\times}512$ feature map, which global average pooling reduces to a 512-dimensional vector
+$h=f(x)$. A single linear layer maps $h$ to the 10 class logits. I test three encoder initializations:
+\emph{random} (He initialization), \emph{SimCLR} (pretrained on STL-10), and \emph{ImageNet} (torchvision
+\texttt{IMAGENET1K\_V1}, trained on 1.28M labeled images with 69.8\% top-1 accuracy).
+
+\subsection{Self-supervised pretraining (SimCLR)}
+For each of the $N$ images in a minibatch, two augmented views $\tilde{x}_{2k-1},\tilde{x}_{2k}$ are generated
+using random resized crop (scale 0.2--1.0), horizontal flip, color jitter (0.4/0.4/0.4/0.1, $p{=}0.8$),
+grayscale ($p{=}0.2$), and Gaussian blur ($p{=}0.5$). Both views pass through the encoder $f$ and a two-layer
+MLP projection head $g$ ($512{\to}2048{\to}128$ with BatchNorm), producing $z=g(f(\tilde{x}))$. Writing cosine
+similarity as $s_{ij}=z_i^\top z_j/\lVert z_i\rVert\lVert z_j\rVert$, the NT-Xent loss for a positive pair
+$(i,j)$ is
+\begin{equation}
+  \ell_{i,j} = -\log \frac{\exp(s_{ij}/\tau)}{\sum_{k=1}^{2N}\mathbb{1}_{[k\neq i]}\exp(s_{ik}/\tau)},
+\end{equation}
+averaged over all $2N$ positive pairs in the batch. At batch size 256, each anchor contrasts against
+$2N{-}2=510$ negatives. Following~\cite{chen2020simclr}, I train with the LARS optimizer~\cite{you2017lars},
+linear warm-up, cosine learning-rate decay, and mixed precision, excluding biases and BatchNorm parameters from
+both weight decay and LARS trust-ratio scaling. After pretraining, $g$ is discarded and only $f$ is transferred
+downstream. To track representation quality during pretraining, I evaluate weighted $k$-NN accuracy ($k{=}200$,
+cosine similarity~\cite{wu2018instance}) on frozen features at epoch 1 and every 5 epochs; these labels are
+used strictly for monitoring.
+
+\subsection{Downstream protocols}
+\textbf{Linear probe.} The backbone weights remain frozen. Features for the labeled training split and test
+split are extracted once without augmentation and standardized, after which an $\ell_2$-regularized
+multinomial logistic regression classifier is fitted on the target subset. The regularization parameter
+$C\in\{10^{-3},\dots,10\}$ is picked via stratified 3-fold cross-validation on the training subset alone. I
+also evaluate a frozen randomly initialized ResNet-18 as a lower bound.
+
+\textbf{End-to-end training.} All backbone and head weights are updated with cross-entropy loss, using the same
+optimizer, schedule, and light augmentation (random crop with 12-pixel reflect padding and horizontal flip)
+across initializations. Training from scratch uses a peak learning rate of 0.1, whereas pretrained models use
+0.01 for the backbone and 0.1 (10$\times$) for the newly initialized linear head. Every run trains for 4{,}000
+steps (equivalent to 100 epochs on the full 5{,}000-image training split) so that smaller subsets receive the
+same number of parameter updates. Evaluation is performed on the final checkpoint without test-set early
+stopping. Table~\ref{tab:hparams} summarizes the hyperparameters.
+
+\begin{table}[t]
+\centering\footnotesize
+\setlength{\tabcolsep}{3pt}
+\caption{Training hyperparameters (SGD-N = SGD with Nesterov momentum 0.9).}
+\label{tab:hparams}
+\begin{tabular}{@{}llll@{}}
+\toprule
+ & SimCLR & Scratch & Fine-tune \\
+\midrule
+Images        & 105k, no labels & subset & subset \\
+Epochs        & 100 & 100$^\dagger$ & 100$^\dagger$ \\
+Batch size    & 256 (2 views each) & 128$^*$ & 128$^*$ \\
+Optimizer     & LARS, $\eta{=}0.02$ & SGD-N & SGD-N \\
+Peak LR       & $0.4\cdot B/256$ & 0.1 & 0.01; head 0.1 \\
+Schedule      & \multicolumn{3}{l}{linear warm-up, then cosine decay} \\
+Weight decay  & $10^{-5}$ & $5{\cdot}10^{-4}$ & $5{\cdot}10^{-4}$ \\
+Loss          & NT-Xent ($\tau{=}0.2$) & CE & CE \\
+\bottomrule
+\multicolumn{4}{@{}l}{$^\dagger$full-data equivalent (equal steps for all label budgets).}\\
+\multicolumn{4}{@{}l}{$^*$Effective batch size is 100 for the 100-label subset.}
+\end{tabular}
+\end{table}
+
+\subsection{Evaluation metrics}
+Performance is reported on the 8{,}000 test images using top-1 \textbf{accuracy} and \textbf{macro-F1},
+alongside per-class F1 scores and row-normalized confusion matrices. Linear-probe numbers are mean$\pm$std over
+three random labeled subsets. All runs executed on a single NVIDIA GeForce RTX 3080, where SimCLR pretraining
+took roughly 1.8 hours (including $k$-NN evaluation and checkpointing) and each end-to-end run took about 16
+minutes. Code is available at \url{https://github.com/ebbalseven/cmp722_assignment}.
+
+\section{Experimental Results and Analysis}
+\begin{table*}[t]
+\centering\small
+\caption{Test accuracy (\%) and macro-F1 (\%) on STL-10. Bold marks the best score in each column. $\pm$ gives
+the standard deviation over three labeled subsets (0 at 100\% labels since the full split is fixed). End-to-end
+runs use one seed.}
+\label{tab:main}
+\begin{tabular}{lcccccc}
+\toprule
+ & \multicolumn{2}{c}{100 labels (2\%)} & \multicolumn{2}{c}{500 labels (10\%)} & \multicolumn{2}{c}{5000 labels (100\%)} \\
+\cmidrule(lr){2-3}\cmidrule(lr){4-5}\cmidrule(lr){6-7}
+Method & Acc & F1 & Acc & F1 & Acc & F1 \\
+\midrule
+Random init + linear probe & 26.7{\scriptsize$\pm$0.9} & 25.7{\scriptsize$\pm$0.8} & 32.0{\scriptsize$\pm$1.3} & 31.5{\scriptsize$\pm$1.0} & 41.4{\scriptsize$\pm$0.0} & 41.0{\scriptsize$\pm$0.0} \\
+From scratch (baseline) & 28.8 & 28.5 & 46.0 & 45.8 & 73.5 & 73.5 \\
+\midrule
+SimCLR + linear probe & 68.1{\scriptsize$\pm$1.1} & 67.8{\scriptsize$\pm$1.1} & 74.2{\scriptsize$\pm$0.2} & 74.1{\scriptsize$\pm$0.2} & 81.2{\scriptsize$\pm$0.0} & 81.2{\scriptsize$\pm$0.0} \\
+SimCLR + fine-tune & 67.5 & 67.4 & 75.4 & 75.5 & 84.8 & 84.8 \\
+\midrule
+ImageNet + linear probe & \textbf{77.7{\scriptsize$\pm$1.2}} & \textbf{77.5{\scriptsize$\pm$1.3}} & \textbf{85.2{\scriptsize$\pm$0.3}} & \textbf{85.2{\scriptsize$\pm$0.4}} & \textbf{88.7{\scriptsize$\pm$0.0}} & \textbf{88.7{\scriptsize$\pm$0.0}} \\
+ImageNet + fine-tune & 70.7 & 70.3 & 77.9 & 77.9 & 82.9 & 82.9 \\
+\bottomrule
+\end{tabular}
+\end{table*}
+
+\begin{figure*}[t]
+  \centering\includegraphics[width=0.92\textwidth]{confusion}
+  \caption{Row-normalized confusion matrices (\%) for the end-to-end models trained with 500 labels.}
+  \label{fig:cm}
+\end{figure*}
+
+\begin{figure*}[t]
+  \centering\includegraphics[width=0.95\textwidth]{tsne}
+  \caption{t-SNE projections of test-set features (1{,}500 images per panel, sampled independently with balanced
+  classes). Colors separate vehicle and animal superclasses, with each label placed at its class median. The
+  scratch panel uses the 5{,}000-label model; SimCLR and ImageNet encoders are frozen.}
+  \label{fig:tsne}
+\end{figure*}
+
+\subsection{Main comparison}
+Table~\ref{tab:main} lists the test metrics and Fig.~\ref{fig:labeleff} plots test accuracy against the number
+of labeled images. Because STL-10 is balanced and macro-F1 stays within roughly one percentage point of
+accuracy across all runs, I focus on accuracy below.
+
+\textbf{SimCLR vs.\ training from scratch.} Fine-tuning from SimCLR outperforms the scratch baseline by 38.8,
+29.5, and 11.3 percentage points at 100, 500, and 5{,}000 labels. As expected, the gap narrows when more
+labeled examples are provided and the scratch network can learn better features on its own. At 100 labels (10
+per class), training from scratch reaches only 28.8\%, barely above a linear classifier on random weights
+(26.7\%), whereas SimCLR starts from an already structured feature space.
+
+\textbf{Frozen SimCLR features.} Keeping the SimCLR encoder frozen and training only logistic regression yields
+68.1\%, 74.2\%, and 81.2\%. At 500 labels, the frozen SimCLR probe already edges out the scratch model trained
+with all 5{,}000 labels (74.2\% vs.\ 73.5\%), roughly a 10$\times$ reduction in label requirement. Unfreezing
+the SimCLR encoder only helps once enough labels are available: compared to the linear probe, fine-tuning
+changes accuracy by $-0.6$, $+1.2$, and $+3.6$ points across the three budgets.
+
+\textbf{ImageNet features.} Frozen ImageNet features achieve the top accuracy in every regime (77.7\%, 85.2\%,
+and 88.7\%). With just 100 labels, they beat the scratch model trained on 50$\times$ more labeled data. This
+makes sense given that the ImageNet backbone was trained on 1.28M labeled images (more than 12$\times$ the
+unlabeled set used here) and STL-10 itself originates from ImageNet.
+
+\textbf{Fine-tuning the ImageNet model.} Surprisingly, end-to-end fine-tuning of the ImageNet encoder scores
+lower than linear probing on the exact same weights by 7.0, 7.3, and 5.8 points, and at 5{,}000 labels it even
+finishes below SimCLR fine-tuning (82.9\% vs.\ 84.8\%). The drop appears across all three budgets.
+Fig.~\ref{fig:curves} shows why this happens: on the 5{,}000-label split, ImageNet fine-tuning starts at only
+about 20\% test accuracy at the first evaluation (epoch 5), climbs slowly, dips back to around 45\% near epoch
+35, and recovers to 82.9\% only near the end. This matches the \emph{feature distortion} effect described by
+Kumar et al.~\cite{kumar2022finetuning}, where large early gradients from a randomly initialized head disrupt
+well-formed pretrained features, likely amplified here by the 10$\times$ head learning rate and short warm-up.
+Interestingly, the SimCLR encoder remained much more stable under the exact same optimization recipe. Standard
+remedies include LP-FT (fitting the linear head before unfreezing the backbone), a smaller backbone learning
+rate, or a longer warm-up; I left these out to avoid tuning hyperparameters on the test set.
+
+\begin{figure}[t]
+  \centering\includegraphics[width=\linewidth]{label_efficiency}
+  \caption{Test accuracy vs.\ label budget. Color denotes initialization; solid lines indicate end-to-end
+  training and dashed lines frozen linear probes. Error bars show std across labeled subsets.}
+  \label{fig:labeleff}
+\end{figure}
+
+\subsection{SimCLR pretraining}
+Across 100 epochs (about 50\,s per epoch), the NT-Xent loss drops from 4.60 to 2.20 while the frozen $k$-NN
+test accuracy rises from 43.3\% after epoch 1 to 76.4\% (Fig.~\ref{fig:simclr}). Progress is uneven across the
+schedule: $k$-NN accuracy jumps quickly to 57\% by epoch 5, plateaus while the learning rate stays near its
+peak (epochs 5--20), and then gains most of its improvement as cosine decay lowers the learning rate (climbing
+from 63\% at epoch 45 to 76\% at epoch 90). Because the curve only flattens near the end when the learning rate
+approaches zero, longer pretraining would likely push representation quality higher, consistent with
+\cite{chen2020simclr}. By epoch 100, the model identifies the positive view out of 510 negatives for 95\% of
+anchors, suggesting that harder or more numerous negatives (larger batches or a momentum queue as in
+MoCo~\cite{he2020moco}) could also help.
+
+\begin{figure}[t]
+  \centering\includegraphics[width=\linewidth]{simclr_curves}
+  \caption{SimCLR pretraining progress: NT-Xent loss (left) and frozen $k$-NN test accuracy (right).}
+  \label{fig:simclr}
+\end{figure}
+
+\subsection{Training curves}
+At 100 labels, test accuracy barely moves after the first checkpoint at step 200, hovering near 29\% (scratch),
+67\% (SimCLR), and 69--71\% (ImageNet) throughout training (Fig.~\ref{fig:curves}). With so few labeled
+examples, final performance is dictated almost entirely by the initial representation. On the full 5{,}000-label
+split, the scratch model learns noisily and only reaches 73.5\% during the final third of training. SimCLR
+fine-tuning starts around 76\% and climbs smoothly by roughly 9 points; it ends at 99.4\% training accuracy, so
+the remaining gap is generalization error rather than underfitting. The ImageNet fine-tuning curve shows the
+early instability noted above.
+
+\begin{figure}[t]
+  \centering\includegraphics[width=\linewidth]{training_curves}
+  \caption{Test accuracy over training steps for the 100-label and 5{,}000-label budgets.}
+  \label{fig:curves}
+\end{figure}
+
+\subsection{Per-class errors}
+Figs.~\ref{fig:cm} and~\ref{fig:f1} show class-level performance at 500 labels. Across all three models,
+vehicles are classified much more reliably than animals. The scratch network heavily confuses visually similar
+vehicles (23\% of cars predicted as trucks and 19\% of trucks as cars), while its animal predictions scatter
+across most animal classes, leaving cat recall at just 27\%. Both pretrained models largely resolve the vehicle
+confusions (83--92\% recall across airplane, car, ship, and truck), leaving errors concentrated among cat, dog,
+bird, and monkey (e.g., SimCLR confuses 15\% of cats as dogs and 13\% of dogs as cats).
+
+Comparing the two pretrained models reveals a clear split: SimCLR outperforms ImageNet fine-tuning on all four
+vehicle classes, whereas ImageNet is noticeably stronger on bird, cat, dog, and monkey (74/69/65/76\% recall
+vs.\ 63/60/58/65\%). This likely reflects what each pretraining stage optimizes for. ImageNet-1k contains
+hundreds of fine-grained animal categories (including over a hundred dog breeds), forcing the encoder to separate
+subtle animal traits, whereas SimCLR's instance-discrimination objective has no explicit class supervision to
+separate visually close species.
+
+\begin{figure}[t]
+  \centering\includegraphics[width=\linewidth]{per_class_f1}
+  \caption{Per-class F1 scores at 500 labels, ordered by the scratch baseline.}
+  \label{fig:f1}
+\end{figure}
+
+\subsection{Feature space}
+Fig.~\ref{fig:tsne} visualizes 2-D t-SNE~\cite{vandermaaten2008tsne} embeddings of the 512-dimensional test
+features. Random features show no class grouping. Despite never seeing a label, SimCLR cleanly separates
+vehicles from animals and splits the vehicles into distinct ship, truck, car, and airplane clusters; the animal
+classes, however, remain grouped in one broad region with cat, dog, and monkey medians nearly overlapping. The
+5{,}000-label scratch encoder also separates vehicles reasonably well while leaving animals loosely mixed.
+Frozen ImageNet features exhibit the sharpest layout overall, carving out a distinct bird cluster and clearer
+sub-regions among the remaining animals, matching its higher linear-probe accuracy and stronger animal
+recall.
+
+\balance
+\subsection{Discussion and limitations}\label{sec:discussion}
+Several details of the setup limit how broadly these numbers should be generalized. First, ImageNet
+pretraining benefits from 1.28M labeled images drawn from the same image source as STL-10; I did not check for
+exact image overlap between STL-10 and ImageNet-1k, which is worth keeping in mind when comparing ImageNet
+against SSL.
+
+Second, I kept a single shared fine-tuning recipe instead of tuning learning rates separately for ImageNet and
+SimCLR. While test accuracy was logged during training to plot curves, it was not used for model selection;
+adding a held-out validation split would allow proper hyperparameter tuning (especially for ImageNet
+fine-tuning) without touching the test set. Likewise, each t-SNE panel samples its own subset of test images,
+so Fig.~\ref{fig:tsne} is meant only as a qualitative check.
+
+Finally, compute constrained both pretraining scale and seed count. SimCLR ran for 100 epochs at batch size
+256, well below the larger schedules evaluated in~\cite{chen2020simclr}. While linear probes were averaged over
+three subset seeds, end-to-end runs used a single seed; repeating them over multiple seeds would clarify how
+consistent the roughly 2-point margin between SimCLR and ImageNet fine-tuning is at 5{,}000 labels.
+
+\section{Conclusion and Future Work}
+I compared training from scratch, self-supervised SimCLR pretraining, and ImageNet transfer learning on STL-10
+across three label budgets. SimCLR pretraining on 105k unlabeled STL-10 images delivered substantial gains over
+training from scratch (+11.3 to +38.8 percentage points in fine-tuning), with the largest payoff in the
+low-label regimes; even a frozen SimCLR probe trained on 500 labels matched the scratch network trained on all
+5{,}000 labels. Frozen ImageNet features remained the strongest overall representation on this ImageNet-derived
+benchmark, yet end-to-end fine-tuning of ImageNet under the shared schedule dropped accuracy by roughly 6--7
+points. In practice, both pretrained representations strongly outperform training from scratch when labels are
+scarce, and the transfer protocol itself (freezing vs.\ fine-tuning, learning rates, and warm-up) can matter as
+much as the choice of pretraining method.
+
+\textbf{Future work.} The most direct next step is testing LP-FT (linear probing before unfreezing the
+backbone) and sweeping lower backbone learning rates on a proper validation split~\cite{kumar2022finetuning}.
+Running multiple seeds for the end-to-end models and extending SimCLR pretraining with longer schedules or
+more negatives~\cite{he2020moco} would also give a tighter comparison.
+
+{\small
+\begin{thebibliography}{99}\setlength{\itemsep}{0pt}
+\bibitem{chen2020simclr} T.~Chen, S.~Kornblith, M.~Norouzi, G.~Hinton. A simple framework for contrastive learning of visual representations. \emph{ICML}, 2020.
+\bibitem{coates2011stl10} A.~Coates, A.~Ng, H.~Lee. An analysis of single-layer networks in unsupervised feature learning. \emph{AISTATS}, 2011.
+\bibitem{deng2009imagenet} J.~Deng et al. ImageNet: A large-scale hierarchical image database. \emph{CVPR}, 2009.
+\bibitem{he2016resnet} K.~He, X.~Zhang, S.~Ren, J.~Sun. Deep residual learning for image recognition. \emph{CVPR}, 2016.
+\bibitem{he2020moco} K.~He et al. Momentum contrast for unsupervised visual representation learning. \emph{CVPR}, 2020.
+\bibitem{kornblith2019better} S.~Kornblith, J.~Shlens, Q.~V.~Le. Do better ImageNet models transfer better? \emph{CVPR}, 2019.
+\bibitem{kumar2022finetuning} A.~Kumar, A.~Raghunathan, R.~Jones, T.~Ma, P.~Liang. Fine-tuning can distort pretrained features and underperform out-of-distribution. \emph{ICLR}, 2022.
+\bibitem{vandermaaten2008tsne} L.~van der Maaten, G.~Hinton. Visualizing data using t-SNE. \emph{JMLR}, 2008.
+\bibitem{wu2018instance} Z.~Wu, Y.~Xiong, S.~Yu, D.~Lin. Unsupervised feature learning via non-parametric instance discrimination. \emph{CVPR}, 2018.
+\bibitem{you2017lars} Y.~You, I.~Gitman, B.~Ginsburg. Large batch training of convolutional networks. \emph{arXiv:1708.03888}, 2017.
+\end{thebibliography}}
+
+\end{document}

@@ -1,0 +1,30 @@
+[13:22:59] preset=standard stages=['probe_baselines', 'finetune_baselines', 'simclr', 'probe_simclr', 'finetune_simclr', 'analysis']
+[13:33:35] $ -m src.linear_probe --init random --out C:\CS\722\ssl-visual-understanding\runs\standard\probe_random --fractions 0.02 0.1 1.0 --seeds 0 1 2 --data-root C:\CS\722\ssl-visual-understanding\data --device auto
+[13:35:46] finished in 2.2 min
+[13:35:46] $ -m src.linear_probe --init imagenet --out C:\CS\722\ssl-visual-understanding\runs\standard\probe_imagenet --fractions 0.02 0.1 1.0 --seeds 0 1 2 --data-root C:\CS\722\ssl-visual-understanding\data --device auto
+[13:37:20] finished in 1.6 min
+[13:37:20] $ -m src.finetune --init random --fraction 0.02 --seed 0 --epochs 100 --batch-size 128 --lr 0.1 --head-lr-mult 1.0 --n-evals 20 --out C:\CS\722\ssl-visual-understanding\runs\standard\ft_random\frac0.02_seed0 --data-root C:\CS\722\ssl-visual-understanding\data --device auto
+[13:54:55] finished in 17.6 min
+[13:54:55] $ -m src.finetune --init random --fraction 0.1 --seed 0 --epochs 100 --batch-size 128 --lr 0.1 --head-lr-mult 1.0 --n-evals 20 --out C:\CS\722\ssl-visual-understanding\runs\standard\ft_random\frac0.1_seed0 --data-root C:\CS\722\ssl-visual-understanding\data --device auto
+[14:10:52] finished in 15.9 min
+[14:10:52] $ -m src.finetune --init random --fraction 1.0 --seed 0 --epochs 100 --batch-size 128 --lr 0.1 --head-lr-mult 1.0 --n-evals 20 --out C:\CS\722\ssl-visual-understanding\runs\standard\ft_random\frac1.0_seed0 --data-root C:\CS\722\ssl-visual-understanding\data --device auto
+[14:26:34] finished in 15.7 min
+[14:26:34] $ -m src.finetune --init imagenet --fraction 0.02 --seed 0 --epochs 100 --batch-size 128 --lr 0.01 --head-lr-mult 10.0 --n-evals 20 --out C:\CS\722\ssl-visual-understanding\runs\standard\ft_imagenet\frac0.02_seed0 --data-root C:\CS\722\ssl-visual-understanding\data --device auto
+[14:44:11] finished in 17.6 min
+[14:44:11] $ -m src.finetune --init imagenet --fraction 0.1 --seed 0 --epochs 100 --batch-size 128 --lr 0.01 --head-lr-mult 10.0 --n-evals 20 --out C:\CS\722\ssl-visual-understanding\runs\standard\ft_imagenet\frac0.1_seed0 --data-root C:\CS\722\ssl-visual-understanding\data --device auto
+[15:00:10] finished in 16.0 min
+[15:00:10] $ -m src.finetune --init imagenet --fraction 1.0 --seed 0 --epochs 100 --batch-size 128 --lr 0.01 --head-lr-mult 10.0 --n-evals 20 --out C:\CS\722\ssl-visual-understanding\runs\standard\ft_imagenet\frac1.0_seed0 --data-root C:\CS\722\ssl-visual-understanding\data --device auto
+[15:15:29] finished in 15.3 min
+[15:15:29] $ -m src.pretrain_simclr --out C:\CS\722\ssl-visual-understanding\runs\standard\simclr --epochs 100 --batch-size 256 --warmup-epochs 10 --knn-every 5 --data-root C:\CS\722\ssl-visual-understanding\data --device auto
+[17:03:34] finished in 108.1 min
+[17:03:34] $ -m src.linear_probe --init simclr --out C:\CS\722\ssl-visual-understanding\runs\standard\probe_simclr --fractions 0.02 0.1 1.0 --seeds 0 1 2 --data-root C:\CS\722\ssl-visual-understanding\data --device auto --simclr-ckpt C:\CS\722\ssl-visual-understanding\runs\standard\simclr\backbone.pt
+[17:05:20] finished in 1.8 min
+[17:05:20] $ -m src.finetune --init simclr --fraction 0.02 --seed 0 --epochs 100 --batch-size 128 --lr 0.01 --head-lr-mult 10.0 --n-evals 20 --out C:\CS\722\ssl-visual-understanding\runs\standard\ft_simclr\frac0.02_seed0 --data-root C:\CS\722\ssl-visual-understanding\data --device auto --simclr-ckpt C:\CS\722\ssl-visual-understanding\runs\standard\simclr\backbone.pt
+[17:22:44] finished in 17.4 min
+[17:22:44] $ -m src.finetune --init simclr --fraction 0.1 --seed 0 --epochs 100 --batch-size 128 --lr 0.01 --head-lr-mult 10.0 --n-evals 20 --out C:\CS\722\ssl-visual-understanding\runs\standard\ft_simclr\frac0.1_seed0 --data-root C:\CS\722\ssl-visual-understanding\data --device auto --simclr-ckpt C:\CS\722\ssl-visual-understanding\runs\standard\simclr\backbone.pt
+[17:38:24] finished in 15.7 min
+[17:38:24] $ -m src.finetune --init simclr --fraction 1.0 --seed 0 --epochs 100 --batch-size 128 --lr 0.01 --head-lr-mult 10.0 --n-evals 20 --out C:\CS\722\ssl-visual-understanding\runs\standard\ft_simclr\frac1.0_seed0 --data-root C:\CS\722\ssl-visual-understanding\data --device auto --simclr-ckpt C:\CS\722\ssl-visual-understanding\runs\standard\simclr\backbone.pt
+[17:53:27] finished in 15.0 min
+[17:53:27] $ -m src.analysis --runs C:\CS\722\ssl-visual-understanding\runs\standard --data-root C:\CS\722\ssl-visual-understanding\data --to-report
+[17:53:47] finished in 0.3 min
+[17:53:47] all requested stages finished
